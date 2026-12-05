@@ -17,10 +17,14 @@ using torch::Tensor;
 // emulator runs with exactly what the kernel does.
 // ---------------------------------------------------------------------------
 static constexpr int kDecodeBc = 64;      // scalar kernel (G != 16): keys per tile (one page)
-static constexpr int kMfmaBc = 16;        // MFMA kernel (G == 16): keys per tile
+static constexpr int kMfmaBc = 16;        // MFMA kernel (G = 4, 8, 16): keys per tile
 static constexpr bool kDecodeSeedFirst = true;
 
-static bool use_mfma(int64_t Hq, int64_t Hkv) { return Hkv > 0 && Hq / Hkv == 16; }
+static bool use_mfma(int64_t Hq, int64_t Hkv) {
+    if (Hkv <= 0 || Hq % Hkv) return false;
+    const int64_t G = Hq / Hkv;
+    return G == 4 || G == 8 || G == 16;
+}
 
 int64_t decode_cfg_bc(int64_t Hq, int64_t Hkv) { return use_mfma(Hq, Hkv) ? kMfmaBc : kDecodeBc; }
 bool decode_cfg_seed_first_tile() { return kDecodeSeedFirst; }
@@ -83,6 +87,7 @@ static void launch_decode(const Tensor& q, const Tensor& k_cache, const Tensor& 
     }
 }
 
+template <int G>
 static void launch_decode_mfma(const Tensor& q, const Tensor& k_cache, const Tensor& v_cache,
                                const Tensor& block_tables, const Tensor& seq_lens, Tensor& out,
                                Tensor& part_o, Tensor& part_ml, unsigned long long* stats,
@@ -103,10 +108,10 @@ static void launch_decode_mfma(const Tensor& q, const Tensor& k_cache, const Ten
     float* pml = part_ml.data_ptr<float>();
     const int seed = kDecodeSeedFirst ? 1 : 0;
     if (stats) {
-        hipLaunchKernelGGL((blasst_dec::decode_mfma_kernel<true>), grid, block, 0, 0,
+        hipLaunchKernelGGL((blasst_dec::decode_mfma_kernel<G, true>), grid, block, 0, 0,
                            qp, kp, vp, bt, sl, po, pml, stats, Hkv, max_pages, qscale, a, seed);
     } else {
-        hipLaunchKernelGGL((blasst_dec::decode_mfma_kernel<false>), grid, block, 0, 0,
+        hipLaunchKernelGGL((blasst_dec::decode_mfma_kernel<G, false>), grid, block, 0, 0,
                            qp, kp, vp, bt, sl, po, pml, stats, Hkv, max_pages, qscale, a, seed);
     }
     HIP_CHECK(hipGetLastError());
@@ -149,7 +154,9 @@ Tensor decode_hip(const Tensor& q, const Tensor& k_cache, const Tensor& v_cache,
     const float a = float(threshold_scale_factor);
 
     if (use_mfma(Hq, Hkv)) {
-        launch_decode_mfma(q, k_cache, v_cache, block_tables, seq_lens, out, part_o, part_ml, st, ns, qscale, a);
+        if (G == 16) launch_decode_mfma<16>(q, k_cache, v_cache, block_tables, seq_lens, out, part_o, part_ml, st, ns, qscale, a);
+        else if (G == 8) launch_decode_mfma<8>(q, k_cache, v_cache, block_tables, seq_lens, out, part_o, part_ml, st, ns, qscale, a);
+        else launch_decode_mfma<4>(q, k_cache, v_cache, block_tables, seq_lens, out, part_o, part_ml, st, ns, qscale, a);
         return out;
     }
     switch (G) {

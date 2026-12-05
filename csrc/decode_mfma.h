@@ -1,4 +1,4 @@
-// BLASST decode, step 2: MFMA kernel for G = Hq / Hkv = 16.
+// BLASST decode, step 2: MFMA kernel for G = Hq / Hkv in {4, 8, 16}.
 //
 // One WAVEFRONT = one split (a contiguous range of 16-key tiles) of one (sequence, KV head).
 // A workgroup holds 4 waves = 4 consecutive splits. The waves never talk to each other:
@@ -73,7 +73,8 @@ BL_DEV f32x4 mfma16(bf16x4 a, bf16x4 b, f32x4 c) {
 
 // Scores of the 16-key tile starting at token tok0: s[r] = S[key tok0 + 4g + r][head i] * qscale
 BL_DEV void mfma_scores(const uint16_t* __restrict__ kc, const bf16x4 (&qf)[8], int page, int off0,
-                        int Hkv, int h, int li, int lg, int tok0, int L, float qscale, float (&s)[4]) {
+                        int Hkv, int h, int li, int lg, int tok0, int L, float qscale, bool head_ok,
+                        float (&s)[4]) {
     const uint4* kp = reinterpret_cast<const uint4*>(
         kc + ((size_t(page) * PAGE + off0 + li) * Hkv + h) * HD + 32 * lg);
     uint4 kw[4];
@@ -86,7 +87,7 @@ BL_DEV void mfma_scores(const uint16_t* __restrict__ kc, const bf16x4 (&qf)[8], 
         c = mfma16(pack4(kw[i].z, kw[i].w), qf[2 * i + 1], c);
     }
 #pragma unroll
-    for (int r = 0; r < 4; ++r) s[r] = (tok0 + 4 * lg + r < L) ? c[r] * qscale : -INFINITY;
+    for (int r = 0; r < 4; ++r) s[r] = (head_ok && tok0 + 4 * lg + r < L) ? c[r] * qscale : -INFINITY;
 }
 
 BL_DEV float head_tile_max(const float (&s)[4]) {
@@ -96,14 +97,17 @@ BL_DEV float head_tile_max(const float (&s)[4]) {
     return m;
 }
 
-template <bool STATS>
+// G = 4, 8 or 16 query heads per KV head. The MFMA always has 16 head columns; with G < 16
+// the extra columns get Q = 0 and S = -inf (they vote "skip" and contribute nothing).
+template <int G, bool STATS>
 __global__ __launch_bounds__(NT) void decode_mfma_kernel(
     const uint16_t* __restrict__ q, const uint16_t* __restrict__ kc,
     const uint16_t* __restrict__ vc, const int* __restrict__ block_tables,
     const int* __restrict__ seq_lens, float* __restrict__ part_o, float* __restrict__ part_ml,
     unsigned long long* __restrict__ stats, int Hkv, int max_pages, float qscale, float a,
     int seed_first_tile) {
-    constexpr int G = 16, BC = 16;
+    static_assert(G == 4 || G == 8 || G == 16, "G must be 4, 8 or 16");
+    constexpr int BC = 16;
     const int wpb = blockDim.x >> 6;  // waves (= splits) per workgroup
     const int lane = threadIdx.x & 63, wave = threadIdx.x >> 6;
     const int li = lane & 15, lg = lane >> 4;
@@ -122,12 +126,15 @@ __global__ __launch_bounds__(NT) void decode_mfma_kernel(
 
     // Q as the B operand: head li, dims 32*lg + [4s, 4s+4) for k-step s. Raw bf16, the
     // scale is applied to S in fp32 afterwards.
+    const bool head_ok = li < G;
     bf16x4 qf[8];
     {
-        const uint4* qp = reinterpret_cast<const uint4*>(q + (size_t(b) * Hq + h * G + li) * HD + 32 * lg);
+        const uint4* qp = reinterpret_cast<const uint4*>(
+            q + (size_t(b) * Hq + h * G + (head_ok ? li : 0)) * HD + 32 * lg);
 #pragma unroll
         for (int i = 0; i < 4; ++i) {
-            const uint4 w = qp[i];
+            uint4 w = make_uint4(0u, 0u, 0u, 0u);
+            if (head_ok) w = qp[i];
             qf[2 * i] = pack4(w.x, w.y);
             qf[2 * i + 1] = pack4(w.z, w.w);
         }
@@ -142,7 +149,7 @@ __global__ __launch_bounds__(NT) void decode_mfma_kernel(
 
     if (seed_first_tile && split > 0 && t_beg < t_end) {
         float s[4];
-        mfma_scores(kc, qf, bt[0], 0, Hkv, h, li, lg, 0, L, qscale, s);
+        mfma_scores(kc, qf, bt[0], 0, Hkv, h, li, lg, 0, L, qscale, head_ok, s);
         m_run = head_tile_max(s);
     }
 
@@ -152,7 +159,7 @@ __global__ __launch_bounds__(NT) void decode_mfma_kernel(
         const int off0 = tok0 % PAGE;
 
         float s[4];
-        mfma_scores(kc, qf, page, off0, Hkv, h, li, lg, tok0, L, qscale, s);
+        mfma_scores(kc, qf, page, off0, Hkv, h, li, lg, tok0, L, qscale, head_ok, s);
         const float mt = head_tile_max(s);
         const float mn = fmaxf(m_run, mt);
         const bool row_skip = (mt == -INFINITY) || (mt - mn < lnl2);
@@ -177,11 +184,11 @@ __global__ __launch_bounds__(NT) void decode_mfma_kernel(
         bf16x4 pa;
 #pragma unroll
         for (int r = 0; r < 4; ++r) {
-            const float p = exp2f(s[r] - mn);
+            const float p = (s[r] == -INFINITY) ? 0.f : exp2f(s[r] - mn);
             ps += p;
             pa[r] = short(f2bf(p));
         }
-        const float alpha = exp2f(m_run - mn);
+        const float alpha = (mn == -INFINITY) ? 1.f : exp2f(m_run - mn);
         l_lane = l_lane * alpha + ps;
         m_run = mn;
 
@@ -208,11 +215,12 @@ __global__ __launch_bounds__(NT) void decode_mfma_kernel(
     const size_t row0 = size_t(b) * Hq + size_t(h) * G;
 #pragma unroll
     for (int r = 0; r < 4; ++r) {
+        if (4 * lg + r >= G) continue;
         float* po = part_o + ((row0 + 4 * lg + r) * ns + split) * HD + 8 * li;
 #pragma unroll
         for (int n = 0; n < 8; ++n) po[n] = o[n][r];
     }
-    if (lg == 0) {
+    if (lg == 0 && head_ok) {
         part_ml[((row0 + li) * ns + split) * 2 + 0] = m_run;
         part_ml[((row0 + li) * ns + split) * 2 + 1] = lsum;
     }
