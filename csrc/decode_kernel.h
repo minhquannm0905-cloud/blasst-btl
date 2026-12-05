@@ -297,7 +297,7 @@ __global__ __launch_bounds__(NT) void decode_split_kernel(
 }
 
 // ---- merge the splits: out = sum_k w_k O_k / sum_k w_k l_k, w_k = 2^(m_k - M) ----
-__global__ __launch_bounds__(HD) void decode_combine_kernel(const float* __restrict__ part_o,
+static __global__ __launch_bounds__(HD) void decode_combine_kernel(const float* __restrict__ part_o,
                                                             const float* __restrict__ part_ml,
                                                             uint16_t* __restrict__ out, int ns) {
     const size_t row = blockIdx.x;
