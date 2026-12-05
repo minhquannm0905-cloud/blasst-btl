@@ -7,6 +7,7 @@
 #include <cmath>
 
 #include "decode_kernel.h"
+#include "decode_mfma.h"
 
 using torch::Tensor;
 
@@ -14,17 +15,27 @@ using torch::Tensor;
 // Decode configuration. blasst.cpp reports these values in config(), so the grader's
 // emulator runs with exactly what the kernel does.
 // ---------------------------------------------------------------------------
-static constexpr int kDecodeBc = 64;         // keys per tile (one page)
+static constexpr int kDecodeBc = 64;      // scalar kernel (G != 16): keys per tile (one page)
+static constexpr int kMfmaBc = 16;        // MFMA kernel (G == 16): keys per tile
 static constexpr bool kDecodeSeedFirst = true;
 
-int64_t decode_cfg_bc() { return kDecodeBc; }
+static bool use_mfma(int64_t Hq, int64_t Hkv) { return Hkv > 0 && Hq / Hkv == 16; }
+
+int64_t decode_cfg_bc(int64_t Hq, int64_t Hkv) { return use_mfma(Hq, Hkv) ? kMfmaBc : kDecodeBc; }
 bool decode_cfg_seed_first_tile() { return kDecodeSeedFirst; }
 
-// Enough workgroups to fill the 104 CUs (~16 per CU), but at least 16 tiles per split.
+// Scalar kernel: one workgroup per split, ~16 workgroups per CU, >= 16 tiles per split.
+// MFMA kernel: one wave per split, 4 splits per workgroup, ~8 workgroups per CU,
+//              >= 32 tiles (512 keys) per split.
 int64_t decode_cfg_num_splits(int64_t B, int64_t Hq, int64_t Hkv, int64_t L) {
-    (void)Hq;
-    const int64_t T = std::max<int64_t>(1, (L + kDecodeBc - 1) / kDecodeBc);
     const int64_t units = std::max<int64_t>(1, B * Hkv);
+    if (use_mfma(Hq, Hkv)) {
+        const int64_t T = std::max<int64_t>(1, (L + kMfmaBc - 1) / kMfmaBc);
+        const int64_t want = (8 * 104 + units - 1) / units;
+        const int64_t nwg = std::max<int64_t>(1, std::min<int64_t>(want, T / (4 * 32)));
+        return 4 * nwg;
+    }
+    const int64_t T = std::max<int64_t>(1, (L + kDecodeBc - 1) / kDecodeBc);
     const int64_t want = (16 * 104 + units - 1) / units;
     return std::max<int64_t>(1, std::min<int64_t>(want, T / 16));
 }
@@ -71,6 +82,39 @@ static void launch_decode(const Tensor& q, const Tensor& k_cache, const Tensor& 
     }
 }
 
+static void launch_decode_mfma(const Tensor& q, const Tensor& k_cache, const Tensor& v_cache,
+                               const Tensor& block_tables, const Tensor& seq_lens, Tensor& out,
+                               Tensor& part_o, Tensor& part_ml, unsigned long long* stats,
+                               int64_t ns, float qscale, float a) {
+    const int B = int(q.size(0)), Hq = int(q.size(1));
+    const int Hkv = int(k_cache.size(2));
+    const int max_pages = int(block_tables.size(1));
+    const int wpb = blasst_dec::NT / 64;
+    TORCH_CHECK(ns % wpb == 0, "MFMA decode: num_splits must be a multiple of 4");
+    const dim3 grid{unsigned(ns / wpb), unsigned(Hkv), unsigned(B)};
+    const dim3 block{unsigned(blasst_dec::NT)};
+    auto qp = reinterpret_cast<const uint16_t*>(q.data_ptr());
+    auto kp = reinterpret_cast<const uint16_t*>(k_cache.data_ptr());
+    auto vp = reinterpret_cast<const uint16_t*>(v_cache.data_ptr());
+    auto bt = block_tables.data_ptr<int>();
+    auto sl = seq_lens.data_ptr<int>();
+    float* po = part_o.data_ptr<float>();
+    float* pml = part_ml.data_ptr<float>();
+    const int seed = kDecodeSeedFirst ? 1 : 0;
+    if (stats) {
+        hipLaunchKernelGGL((blasst_dec::decode_mfma_kernel<true>), grid, block, 0, 0,
+                           qp, kp, vp, bt, sl, po, pml, stats, Hkv, max_pages, qscale, a, seed);
+    } else {
+        hipLaunchKernelGGL((blasst_dec::decode_mfma_kernel<false>), grid, block, 0, 0,
+                           qp, kp, vp, bt, sl, po, pml, stats, Hkv, max_pages, qscale, a, seed);
+    }
+    HIP_CHECK(hipGetLastError());
+    hipLaunchKernelGGL(blasst_dec::decode_combine_kernel, dim3(unsigned(B * Hq)),
+                       dim3(blasst_dec::HD), 0, 0, po, pml,
+                       reinterpret_cast<uint16_t*>(out.data_ptr()), int(ns));
+    HIP_CHECK(hipGetLastError());
+}
+
 Tensor decode_hip(const Tensor& q, const Tensor& k_cache, const Tensor& v_cache,
                   const Tensor& block_tables, const Tensor& seq_lens, double scale,
                   double threshold_scale_factor, c10::optional<Tensor> stats) {
@@ -103,6 +147,10 @@ Tensor decode_hip(const Tensor& q, const Tensor& k_cache, const Tensor& v_cache,
     const float qscale = float(scale) * blasst_dec::kLog2e;
     const float a = float(threshold_scale_factor);
 
+    if (use_mfma(Hq, Hkv)) {
+        launch_decode_mfma(q, k_cache, v_cache, block_tables, seq_lens, out, part_o, part_ml, st, ns, qscale, a);
+        return out;
+    }
     switch (G) {
         case 4: launch_decode<4>(q, k_cache, v_cache, block_tables, seq_lens, out, part_o, part_ml, st, ns, qscale, a); break;
         case 8: launch_decode<8>(q, k_cache, v_cache, block_tables, seq_lens, out, part_o, part_ml, st, ns, qscale, a); break;

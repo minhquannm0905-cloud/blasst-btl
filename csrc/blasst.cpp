@@ -1,5 +1,5 @@
 // Final Project: Sparse Attention with BLASST
-// Step 1: decode runs HIP kernels (decode.cpp, decode_kernel.h). Prefill is still the
+// Decode runs HIP kernels (decode.cpp, decode_kernel.h, decode_mfma.h). Prefill is still the
 // libtorch starter code and must be replaced by a HIP kernel before submission.
 //
 // Rules:
@@ -29,7 +29,7 @@ static constexpr double kNegInf = -std::numeric_limits<double>::infinity();
 // Configuration: what granularity your kernels skip at. Keep it in sync!
 // Decode values come from decode.cpp (single source of truth for the HIP kernel).
 // ---------------------------------------------------------------------------
-int64_t decode_cfg_bc();
+int64_t decode_cfg_bc(int64_t Hq, int64_t Hkv);
 bool decode_cfg_seed_first_tile();
 int64_t decode_cfg_num_splits(int64_t B, int64_t Hq, int64_t Hkv, int64_t L);
 Tensor decode_hip(const Tensor& q, const Tensor& k_cache, const Tensor& v_cache,
@@ -43,7 +43,7 @@ static constexpr int64_t kPrefillVoteRows = 128;
 
 py::dict blasst_config(int64_t B, int64_t Hq, int64_t Hkv, int64_t L) {
     py::dict dec, pre, cfg;
-    dec["Bc"] = decode_cfg_bc();
+    dec["Bc"] = decode_cfg_bc(Hq, Hkv);
     dec["group_heads"] = kDecodeGroupHeads;
     dec["num_splits"] = decode_cfg_num_splits(B, Hq, Hkv, L);
     dec["seed_first_tile"] = decode_cfg_seed_first_tile();
