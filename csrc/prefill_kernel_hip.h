@@ -17,7 +17,82 @@
 
 #include "decode_mfma_hip.h"  // bf16x4 / f32x4 / mfma16 / pack4 / bf16_at / bf16 helpers
 
+// Build-time variant (prefill_variant.h is rewritten by bench_prefill.sh):
+//   0 = baseline (first MFMA version)
+//   1 = cheaper ALU: hardware exp2, scale fused into the exp argument, no mask work on
+//       tiles that are entirely below the diagonal
+//   2 = variant 1 + 8 query heads per workgroup when G % 8 == 0 (K/V reused 8x)
+//   3 = variant 1 + fewer VALU ops around the MFMAs: K fragments by bit_cast, V fragments
+//       by v_perm_b32 (2 ops instead of ~8), P rounded to bf16 with 2 ops
+//   4 = variant 3 + 8 query heads per workgroup when G % 8 == 0
+#if __has_include("prefill_variant.h")
+#include "prefill_variant.h"
+#endif
+#ifndef PREFILL_VARIANT
+#define PREFILL_VARIANT 1
+#endif
+
 namespace blasst_pre {
+
+using namespace blasst_dec;
+
+struct u32x2 {
+    uint32_t lo, hi;
+};
+
+// two packed-bf16 words -> MFMA operand, no instructions
+BL_DEV bf16x4 frag(uint32_t lo, uint32_t hi) {
+#if PREFILL_VARIANT >= 3
+    return __builtin_bit_cast(bf16x4, u32x2{lo, hi});
+#else
+    return pack4(lo, hi);
+#endif
+}
+
+// (lo16(a) | lo16(b) << 16) or (hi16(a) | hi16(b) << 16)
+BL_DEV uint32_t pick16(uint32_t a, uint32_t b, bool hi) {
+#if defined(__HIP_CPU_RT__)
+    return hi ? ((a >> 16) | (b & 0xffff0000u)) : ((a & 0xffffu) | (b << 16));
+#else
+    return __builtin_amdgcn_perm(b, a, hi ? 0x07060302u : 0x05040100u);
+#endif
+}
+
+// element n (0..7) of each of 4 rows of 8 packed bf16 -> MFMA B operand
+BL_DEV bf16x4 vfrag(const uint4 (&w)[4], int n) {
+#if PREFILL_VARIANT >= 3
+    const int c = n >> 1;
+    const bool hi = n & 1;
+    const uint32_t w0 = c == 0 ? w[0].x : c == 1 ? w[0].y : c == 2 ? w[0].z : w[0].w;
+    const uint32_t w1 = c == 0 ? w[1].x : c == 1 ? w[1].y : c == 2 ? w[1].z : w[1].w;
+    const uint32_t w2 = c == 0 ? w[2].x : c == 1 ? w[2].y : c == 2 ? w[2].z : w[2].w;
+    const uint32_t w3 = c == 0 ? w[3].x : c == 1 ? w[3].y : c == 2 ? w[3].z : w[3].w;
+    return __builtin_bit_cast(bf16x4, u32x2{pick16(w0, w1, hi), pick16(w2, w3, hi)});
+#else
+    bf16x4 vb;
+#pragma unroll
+    for (int jj = 0; jj < 4; ++jj) vb[jj] = bf16_at(w[jj], n);
+    return vb;
+#endif
+}
+
+// P in [0, 1] (never NaN) -> bf16, round half up: 2 ops instead of the generic 5
+BL_DEV short p2bf(float p) {
+#if PREFILL_VARIANT >= 3
+    return short((__builtin_bit_cast(uint32_t, p) + 0x8000u) >> 16);
+#else
+    return short(f2bf(p));
+#endif
+}
+
+BL_DEV float fast_exp2(float x) {
+#if defined(__HIP_CPU_RT__)
+    return exp2f(x);
+#else
+    return __builtin_amdgcn_exp2f(x);  // v_exp_f32; exp2(-inf) = 0
+#endif
+}
+
 
 using namespace blasst_dec;
 
@@ -25,8 +100,8 @@ constexpr int PBC = 64;   // keys per tile
 constexpr int PBR = 32;   // query rows per wave (= vote_rows)
 constexpr int CH = HD / 8;  // 16-byte chunks per row (16)
 
-template <bool STATS>
-__global__ __launch_bounds__(256, 2) void prefill_kernel(
+template <int WPB, bool STATS>
+__global__ __launch_bounds__(64 * WPB, (WPB <= 4) ? 2 : 1) void prefill_kernel(
     const uint16_t* __restrict__ q,   // [B, L, Hq, HD]
     const uint16_t* __restrict__ k,   // [B, L, Hkv, HD]
     const uint16_t* __restrict__ v,   // [B, L, Hkv, HD]
@@ -37,8 +112,8 @@ __global__ __launch_bounds__(256, 2) void prefill_kernel(
     __shared__ uint4 sK[PBC * CH];
     __shared__ uint4 sV[PBC * CH];
 
-    const int nthr = blockDim.x;
-    const int wpb = nthr >> 6;
+    constexpr int nthr = 64 * WPB;
+    constexpr int wpb = WPB;
     const int tid = threadIdx.x, lane = tid & 63, wave = tid >> 6;
     const int li = lane & 15, lg = lane >> 4;
     const int G = Hq / Hkv;
@@ -60,8 +135,8 @@ __global__ __launch_bounds__(256, 2) void prefill_kernel(
         for (int i = 0; i < 4; ++i) {
             uint4 w = make_uint4(0u, 0u, 0u, 0u);
             if (row < L) w = qp[i];
-            qf[rb][2 * i] = pack4(w.x, w.y);
-            qf[rb][2 * i + 1] = pack4(w.z, w.w);
+            qf[rb][2 * i] = frag(w.x, w.y);
+            qf[rb][2 * i + 1] = frag(w.z, w.w);
         }
     }
 
@@ -109,21 +184,47 @@ __global__ __launch_bounds__(256, 2) void prefill_kernel(
                 f32x4 c = {0.f, 0.f, 0.f, 0.f};
 #pragma unroll
                 for (int i = 0; i < 4; ++i) {
-                    c = mfma16(pack4(kw[i].x, kw[i].y), qf[rb][2 * i], c);
-                    c = mfma16(pack4(kw[i].z, kw[i].w), qf[rb][2 * i + 1], c);
+                    c = mfma16(frag(kw[i].x, kw[i].y), qf[rb][2 * i], c);
+                    c = mfma16(frag(kw[i].z, kw[i].w), qf[rb][2 * i + 1], c);
                 }
                 s[kb][rb] = c;
             }
         }
 
-        // scale + causal / length mask (select), row max. Lane holds rows 16*rb + li,
-        // keys key0 + 16*kb + 4*lg + r.
+        // causal / length mask (select), row max. Lane holds rows 16*rb + li,
+        // keys key0 + 16*kb + 4*lg + r. Variant >= 1 keeps S unscaled (the scale is folded
+        // into the max and the exp argument) and skips the mask on interior tiles.
         float mt[2], mn[2];
         bool rs_all = true;
+#if PREFILL_VARIANT >= 1
+        const bool interior = (key0 + PBC - 1 <= r0) && (r0 + PBR <= L);  // uniform per wave
+#endif
 #pragma unroll
         for (int rb = 0; rb < 2; ++rb) {
             const int row = r0 + 16 * rb + li;
             float m = -INFINITY;
+#if PREFILL_VARIANT >= 1
+            if (interior) {
+#pragma unroll
+                for (int kb = 0; kb < 4; ++kb)
+#pragma unroll
+                    for (int r = 0; r < 4; ++r) m = fmaxf(m, s[kb][rb][r]);
+            } else {
+#pragma unroll
+                for (int kb = 0; kb < 4; ++kb)
+#pragma unroll
+                    for (int r = 0; r < 4; ++r) {
+                        const int key = key0 + 16 * kb + 4 * lg + r;
+                        const bool valid = key <= row && row < L && key < L;
+                        const float x = valid ? s[kb][rb][r] : -INFINITY;
+                        s[kb][rb][r] = x;
+                        m = fmaxf(m, x);
+                    }
+            }
+            m = fmaxf(m, __shfl_xor(m, 16));
+            m = fmaxf(m, __shfl_xor(m, 32));
+            m *= qscale;  // max(S) * scale == max(S * scale): scaling by > 0 is monotonic
+#else
 #pragma unroll
             for (int kb = 0; kb < 4; ++kb)
 #pragma unroll
@@ -136,6 +237,7 @@ __global__ __launch_bounds__(256, 2) void prefill_kernel(
                 }
             m = fmaxf(m, __shfl_xor(m, 16));
             m = fmaxf(m, __shfl_xor(m, 32));
+#endif
             mt[rb] = m;
             mn[rb] = fmaxf(m_run[rb], m);
             const bool row_skip = (m == -INFINITY) || (m - mn[rb] < lnl2);
@@ -157,16 +259,26 @@ __global__ __launch_bounds__(256, 2) void prefill_kernel(
 #pragma unroll
         for (int rb = 0; rb < 2; ++rb) {
             float ps = 0.f;
+            const float mfin = (mn[rb] == -INFINITY) ? 0.f : mn[rb];  // rows without keys: P = 0
+            (void)mfin;
 #pragma unroll
             for (int kb = 0; kb < 4; ++kb)
 #pragma unroll
                 for (int r = 0; r < 4; ++r) {
                     const float x = s[kb][rb][r];
+#if PREFILL_VARIANT >= 1
+                    const float p = fast_exp2(fmaf(x, qscale, -mfin));  // x = -inf -> 0
+#else
                     const float p = (x == -INFINITY) ? 0.f : exp2f(x - mn[rb]);
+#endif
                     ps += p;
-                    pa[kb][rb][r] = short(f2bf(p));
+                    pa[kb][rb][r] = p2bf(p);
                 }
+#if PREFILL_VARIANT >= 1
+            const float alpha = (mn[rb] == -INFINITY) ? 1.f : fast_exp2(m_run[rb] - mn[rb]);
+#else
             const float alpha = (mn[rb] == -INFINITY) ? 1.f : exp2f(m_run[rb] - mn[rb]);
+#endif
             l_lane[rb] = l_lane[rb] * alpha + ps;
             m_run[rb] = mn[rb];
             float al[4];
@@ -186,9 +298,7 @@ __global__ __launch_bounds__(256, 2) void prefill_kernel(
             for (int jj = 0; jj < 4; ++jj) vw[jj] = sV[(16 * kb + 4 * lg + jj) * CH + li];
 #pragma unroll
             for (int n = 0; n < 8; ++n) {
-                bf16x4 vb;
-#pragma unroll
-                for (int jj = 0; jj < 4; ++jj) vb[jj] = bf16_at(vw[jj], n);
+                const bf16x4 vb = vfrag(vw, n);
 #pragma unroll
                 for (int rb = 0; rb < 2; ++rb) o[rb][n] = mfma16(pa[kb][rb], vb, o[rb][n]);
             }
