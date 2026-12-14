@@ -19,7 +19,10 @@ static void launch_prefill(const Tensor& q, const Tensor& k, const Tensor& v, Te
                            unsigned long long* st, float qscale, float lnl2) {
     const int B = int(q.size(0)), L = int(q.size(1)), Hq = int(q.size(2)), Hkv = int(k.size(2));
     const int nrb = (L + blasst_pre::PBR - 1) / blasst_pre::PBR;
-    const dim3 grid{unsigned(nrb), unsigned(Hq / WPB), unsigned(B)};
+    // dense (nothing can be skipped): balance first; sparse: L2 locality first (measured)
+    const int rows_major = (lnl2 == -INFINITY) ? 1 : 0;
+    const dim3 grid = rows_major ? dim3{unsigned(Hq / WPB), unsigned(nrb), unsigned(B)}
+                                 : dim3{unsigned(nrb), unsigned(Hq / WPB), unsigned(B)};
     const dim3 block{unsigned(64 * WPB)};
     auto qp = reinterpret_cast<const uint16_t*>(q.data_ptr());
     auto kp = reinterpret_cast<const uint16_t*>(k.data_ptr());
@@ -27,10 +30,10 @@ static void launch_prefill(const Tensor& q, const Tensor& k, const Tensor& v, Te
     auto op = reinterpret_cast<uint16_t*>(out.data_ptr());
     if (st) {
         hipLaunchKernelGGL((blasst_pre::prefill_kernel<WPB, true>), grid, block, 0, 0, qp, kp, vp, op,
-                           st, L, Hq, Hkv, qscale, lnl2);
+                           st, L, Hq, Hkv, qscale, lnl2, rows_major);
     } else {
         hipLaunchKernelGGL((blasst_pre::prefill_kernel<WPB, false>), grid, block, 0, 0, qp, kp, vp, op,
-                           st, L, Hq, Hkv, qscale, lnl2);
+                           st, L, Hq, Hkv, qscale, lnl2, rows_major);
     }
     const hipError_t e = hipGetLastError();
     TORCH_CHECK(e == hipSuccess, "HIP error: ", hipGetErrorString(e));

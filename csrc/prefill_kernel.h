@@ -104,7 +104,8 @@ __global__ __launch_bounds__(64 * WPB, (WPB <= 4) ? 2 : 1) void prefill_kernel(
     const uint16_t* __restrict__ k,   // [B, L, Hkv, HD]
     const uint16_t* __restrict__ v,   // [B, L, Hkv, HD]
     uint16_t* __restrict__ out,       // [B, L, Hq, HD]
-    unsigned long long* __restrict__ stats, int L, int Hq, int Hkv, float qscale, float lnl2) {
+    unsigned long long* __restrict__ stats, int L, int Hq, int Hkv, float qscale, float lnl2,
+    int rows_major) {
     // K tile: row-major, 16-byte chunk c of key t stored at chunk (c ^ (t & 7)) -> no bank
     // conflicts when 16 lanes read the same chunk of 16 different keys.
     __shared__ uint4 sK[PBC * CH];
@@ -116,10 +117,16 @@ __global__ __launch_bounds__(64 * WPB, (WPB <= 4) ? 2 : 1) void prefill_kernel(
     const int li = lane & 15, lg = lane >> 4;
     const int G = Hq / Hkv;
     const int nrb = (L + PBR - 1) / PBR;
-    const int rblk = nrb - 1 - int(blockIdx.x);  // heavy (late) row blocks first
+    // Two grid layouts (both dispatch heavy = late row blocks first):
+    //   rows_major = 1: grid (head groups, row blocks, B). All head groups of the heaviest
+    //                   row block go first -> best load balance (used for dense runs).
+    //   rows_major = 0: grid (row blocks, head groups, B). Neighbouring workgroups share the
+    //                   same KV head -> better L2 reuse (used when tiles are skipped).
+    const int hgrp = rows_major ? int(blockIdx.x) : int(blockIdx.y);
+    const int rblk = nrb - 1 - (rows_major ? int(blockIdx.y) : int(blockIdx.x));
     const int r0 = rblk * PBR;
-    const int hq = blockIdx.y * wpb + wave;
-    const int hk = (blockIdx.y * wpb) / G;
+    const int hq = hgrp * wpb + wave;
+    const int hk = (hgrp * wpb) / G;
     const int b = blockIdx.z;
 
     // ---- Q as the B operand: row 16*rb + li, dims 32*lg + [4s, 4s+4) --------------
