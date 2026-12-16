@@ -1,0 +1,24 @@
+[B1] PASS {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True}  sparsity 0.00% (ref 0.00%)  41.621 ms
+[B2] PASS {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True}  sparsity 29.55% (ref 29.55%)  39.088 ms
+[B3] PASS {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True}  sparsity 70.07% (ref 70.07%)  30.476 ms
+[B4] PASS {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True}  sparsity 89.38% (ref 89.38%)  25.060 ms
+[B5] PASS {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True}  sparsity 0.00% (ref 0.00%)  5.297 ms
+[B6] PASS {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True}  sparsity 55.06% (ref 55.06%)  4.535 ms
+================================================================================================================================
+Prefill phase  BS=1  dH=128  q_heads=64  kv_heads=4  seqlen=16384   cfg={'Br': 128, 'Bc': 64, 'vote_rows': 32}
+--------------------------------------------------------------------------------------------------------------------------------
+ case       a  sparsity%  ref_sp%   time/ms   TFLOP/s vs_PyTorch  anchor     score  vs_own_a0  mismatch err/E_ref  result
+   B1       0      0.00%    0.00%    41.621   105.674     20.994     20x     5.00+      1.000    0.000%         -    PASS
+   B2       1     29.55%   29.55%    39.088   112.523     22.352     20x     5.00+      1.065    0.000%     2.94x    PASS
+   B3      10     70.07%   70.07%    30.476   144.321     28.661     20x     5.00+      1.366    0.000%     1.70x    PASS
+   B4     100     89.38%   89.38%    25.060   175.513     34.859     20x     5.00+      1.661    0.000%     1.42x    PASS
+================================================================================================================================
+Prefill phase  BS=1  dH=128  q_heads=32  kv_heads=8  seqlen=8192   cfg={'Br': 128, 'Bc': 64, 'vote_rows': 32}
+--------------------------------------------------------------------------------------------------------------------------------
+ case       a  sparsity%  ref_sp%   time/ms   TFLOP/s vs_PyTorch  anchor     score  vs_own_a0  mismatch err/E_ref  result
+   B5       0      0.00%    0.00%     5.297   103.807     21.171     20x     5.00+      1.000    0.000%         -    PASS
+   B6      10     55.06%   55.06%     4.535   121.246     24.729     20x     5.00+      1.168    0.000%     1.97x    PASS
+
+Correct: 6/6
+Performance score (before class ranking): 5.000 / 10
+  6/6 cases reach their anchor ('+'): each adds 5 * (n - rank + 1) / n / 6 more after ranking (grade_class.py), up to 10.000

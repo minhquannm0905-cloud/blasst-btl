@@ -1,0 +1,36 @@
+{
+ "B4": {
+  "phase": "prefill",
+  "Hq": 64,
+  "Hkv": 4,
+  "B": 1,
+  "L": 16384,
+  "s": 100.0,
+  "group": "B1-4",
+  "cfg": {
+   "Br": 64,
+   "Bc": 64,
+   "vote_rows": 32
+  },
+  "ok": {
+   "allclose": true,
+   "sparsity": true,
+   "dense": true,
+   "acc_floor": true
+  },
+  "correct": true,
+  "sparsity": 89.37708042011187,
+  "ref_sparsity": 89.37708042011187,
+  "mismatch": 0.0,
+  "err_dense": 0.0053990986198186874,
+  "ref_err_dense": 0.0052530462853610516,
+  "yard_err_dense": 0.0037102638743817806,
+  "time_ms": 23.948907579694474,
+  "torch_ms": 873.5440165201823,
+  "speedup": 36.47531786630772,
+  "anchor": 20.0,
+  "score": 5.0,
+  "anchored": true,
+  "work": 4398314946560.0
+ }
+}

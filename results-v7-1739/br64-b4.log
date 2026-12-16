@@ -1,0 +1,10 @@
+[B4] PASS {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True}  sparsity 89.38% (ref 89.38%)  23.949 ms
+================================================================================================================================
+Prefill phase  BS=1  dH=128  q_heads=64  kv_heads=4  seqlen=16384   cfg={'Br': 64, 'Bc': 64, 'vote_rows': 32}
+--------------------------------------------------------------------------------------------------------------------------------
+ case       a  sparsity%  ref_sp%   time/ms   TFLOP/s vs_PyTorch  anchor     score  vs_own_a0  mismatch err/E_ref  result
+   B4     100     89.38%   89.38%    23.949   183.654     36.475     20x     5.00+          -    0.000%     1.42x    PASS
+
+Correct: 1/1
+Performance score (before class ranking): 5.000 / 10
+  1/1 cases reach their anchor ('+'): each adds 5 * (n - rank + 1) / n / 1 more after ranking (grade_class.py), up to 10.000
