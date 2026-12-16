@@ -1,0 +1,140 @@
+{
+ "A7": {
+  "phase": "decode",
+  "Hq": 64,
+  "Hkv": 4,
+  "B": 4,
+  "L": 65536,
+  "s": 0.0,
+  "group": "A7-8",
+  "cfg": {
+   "Bc": 16,
+   "group_heads": true,
+   "num_splits": 52,
+   "seed_first_tile": true
+  },
+  "ok": {
+   "allclose": true,
+   "sparsity": true,
+   "dense": true,
+   "acc_floor": true
+  },
+  "correct": true,
+  "sparsity": 0.0,
+  "ref_sparsity": 0.0,
+  "mismatch": 0.0,
+  "err_dense": 0.0008037122897803783,
+  "ref_err_dense": 0.0,
+  "yard_err_dense": 0.0,
+  "time_ms": 0.44494692768369404,
+  "torch_ms": 15.29763094584147,
+  "speedup": 34.380799133680775,
+  "anchor": 25.0,
+  "score": 5.0,
+  "anchored": true,
+  "work": 536702976
+ },
+ "A8": {
+  "phase": "decode",
+  "Hq": 64,
+  "Hkv": 4,
+  "B": 4,
+  "L": 65536,
+  "s": 2.0,
+  "group": "A7-8",
+  "cfg": {
+   "Bc": 16,
+   "group_heads": true,
+   "num_splits": 52,
+   "seed_first_tile": true
+  },
+  "ok": {
+   "allclose": true,
+   "sparsity": true,
+   "dense": true,
+   "acc_floor": true
+  },
+  "correct": true,
+  "sparsity": 51.990718124084026,
+  "ref_sparsity": 51.990718124084026,
+  "mismatch": 0.0,
+  "err_dense": 0.0025197502691298723,
+  "ref_err_dense": 0.0023036724887788296,
+  "yard_err_dense": 0.0009954724228009582,
+  "time_ms": 0.38411271572113037,
+  "torch_ms": 15.346110979715982,
+  "speedup": 39.95210351447311,
+  "anchor": 25.0,
+  "score": 5.0,
+  "anchored": true,
+  "work": 536702976
+ },
+ "B1": {
+  "phase": "prefill",
+  "Hq": 64,
+  "Hkv": 4,
+  "B": 1,
+  "L": 16384,
+  "s": 0.0,
+  "group": "B1-4",
+  "cfg": {
+   "Br": 32,
+   "Bc": 64,
+   "vote_rows": 32
+  },
+  "ok": {
+   "allclose": true,
+   "sparsity": true,
+   "dense": true,
+   "acc_floor": true
+  },
+  "correct": true,
+  "sparsity": 0.0,
+  "ref_sparsity": 0.0,
+  "mismatch": 0.0,
+  "err_dense": 0.0008800309733487666,
+  "ref_err_dense": 0.0,
+  "yard_err_dense": 0.0,
+  "time_ms": 41.98046466282436,
+  "torch_ms": 882.250244140625,
+  "speedup": 21.015733180340387,
+  "anchor": 20.0,
+  "score": 5.0,
+  "anchored": true,
+  "work": 4398314946560.0
+ },
+ "B5": {
+  "phase": "prefill",
+  "Hq": 32,
+  "Hkv": 8,
+  "B": 1,
+  "L": 8192,
+  "s": 0.0,
+  "group": "B5-6",
+  "cfg": {
+   "Br": 32,
+   "Bc": 64,
+   "vote_rows": 32
+  },
+  "ok": {
+   "allclose": true,
+   "sparsity": true,
+   "dense": true,
+   "acc_floor": true
+  },
+  "correct": true,
+  "sparsity": 0.0,
+  "ref_sparsity": 0.0,
+  "mismatch": 0.0,
+  "err_dense": 0.0009595499141141772,
+  "ref_err_dense": 0.0,
+  "yard_err_dense": 0.0,
+  "time_ms": 5.2902670587812155,
+  "torch_ms": 113.47099049886067,
+  "speedup": 21.449009896487606,
+  "anchor": 20.0,
+  "score": 5.0,
+  "anchored": true,
+  "work": 549822922752.0
+ }
+}

@@ -1,0 +1,24 @@
+[A7] PASS {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True}  sparsity 0.00% (ref 0.00%)  0.445 ms
+[A8] PASS {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True}  sparsity 51.99% (ref 51.99%)  0.384 ms
+[B1] PASS {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True}  sparsity 0.00% (ref 0.00%)  41.980 ms
+[B5] PASS {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True}  sparsity 0.00% (ref 0.00%)  5.290 ms
+================================================================================================================================
+Gen phase  BS=4  dH=128  q_heads=64  kv_heads=4  seqlen=65536   cfg={'Bc': 16, 'group_heads': True, 'num_splits': 52, 'seed_first_tile': True}
+--------------------------------------------------------------------------------------------------------------------------------
+ case       a  sparsity%  ref_sp%   time/ms  BW(TB/s) vs_PyTorch  anchor     score  vs_own_a0  mismatch err/E_ref  result
+   A7       0      0.00%    0.00%     0.445     1.206     34.381     25x     5.00+      1.000    0.000%         -    PASS
+   A8       2     51.99%   51.99%     0.384     1.397     39.952     25x     5.00+      1.158    0.000%     2.31x    PASS
+================================================================================================================================
+Prefill phase  BS=1  dH=128  q_heads=64  kv_heads=4  seqlen=16384   cfg={'Br': 32, 'Bc': 64, 'vote_rows': 32}
+--------------------------------------------------------------------------------------------------------------------------------
+ case       a  sparsity%  ref_sp%   time/ms   TFLOP/s vs_PyTorch  anchor     score  vs_own_a0  mismatch err/E_ref  result
+   B1       0      0.00%    0.00%    41.980   104.771     21.016     20x     5.00+      1.000    0.000%         -    PASS
+================================================================================================================================
+Prefill phase  BS=1  dH=128  q_heads=32  kv_heads=8  seqlen=8192   cfg={'Br': 32, 'Bc': 64, 'vote_rows': 32}
+--------------------------------------------------------------------------------------------------------------------------------
+ case       a  sparsity%  ref_sp%   time/ms   TFLOP/s vs_PyTorch  anchor     score  vs_own_a0  mismatch err/E_ref  result
+   B5       0      0.00%    0.00%     5.290   103.931     21.449     20x     5.00+      1.000    0.000%         -    PASS
+
+Correct: 4/4
+Performance score (before class ranking): 5.000 / 10
+  4/4 cases reach their anchor ('+'): each adds 5 * (n - rank + 1) / n / 4 more after ranking (grade_class.py), up to 10.000

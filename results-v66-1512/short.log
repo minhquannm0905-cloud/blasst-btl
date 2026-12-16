@@ -1,0 +1,6 @@
+odd65 4 {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True} 0.0 [0, 8704] 0.0015213524457067251 0.0
+odd257 4 {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True} 0.0 [0, 29568] 0.0019229539902880788 0.0
+odd512 4 {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True} 0.0 [0, 52864] 0.0019418955780565739 0.0
+odd513 4 {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True} 0.0 [0, 50560] 0.0019439487950876355 0.0
+odd1089 4 {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True} 0.0 [0, 107840] 0.0016605588607490063 0.0
+odd4161 8 {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True} 0.0 [0, 432256] 0.0012215239694342017 0.0

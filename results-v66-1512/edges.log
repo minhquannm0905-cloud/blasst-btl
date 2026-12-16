@@ -1,0 +1,6 @@
+== lambda >= 1 edge checks
+[E1] decode  a=4096  PASS {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True}  sparsity 92.17% (ref 92.17%)
+[E2] prefill a=4096  PASS {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True}  sparsity 0.00% (ref 0.00%)
+[E3] prefill a=2048  PASS {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True}  sparsity 0.00% (ref 0.00%)
+
+Edge checks: PASS

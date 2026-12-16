@@ -30,13 +30,13 @@ int64_t decode_cfg_bc(int64_t Hq, int64_t Hkv) { return use_mfma(Hq, Hkv) ? kMfm
 bool decode_cfg_seed_first_tile() { return kDecodeSeedFirst; }
 
 // Scalar kernel: one workgroup per split, ~16 workgroups per CU, >= 16 tiles per split.
-// MFMA kernel: one wave per split, 4 splits per workgroup, ~8 workgroups per CU,
-//              >= 32 tiles (512 keys) per split.
+// MFMA: target two workgroups per CU, with at least three per KV head
+// when the sequence is long enough. Four waves per group merge independently.
 int64_t decode_cfg_num_splits(int64_t B, int64_t Hq, int64_t Hkv, int64_t L) {
     const int64_t units = std::max<int64_t>(1, B * Hkv);
     if (use_mfma(Hq, Hkv)) {
         const int64_t T = std::max<int64_t>(1, (L + kMfmaBc - 1) / kMfmaBc);
-        const int64_t want = (8 * 104 + units - 1) / units;
+        const int64_t want = std::max<int64_t>(3, (2 * 104) / units);
         const int64_t nwg = std::max<int64_t>(1, std::min<int64_t>(want, T / (4 * 32)));
         return 4 * nwg;
     }
@@ -87,7 +87,7 @@ static void launch_decode(const Tensor& q, const Tensor& k_cache, const Tensor& 
     }
 }
 
-template <int G>
+template <int G, int TILES = 1, bool REFINE = false>
 static void launch_decode_mfma(const Tensor& q, const Tensor& k_cache, const Tensor& v_cache,
                                const Tensor& block_tables, const Tensor& seq_lens, Tensor& out,
                                Tensor& part_o, Tensor& part_ml, unsigned long long* stats,
@@ -108,10 +108,10 @@ static void launch_decode_mfma(const Tensor& q, const Tensor& k_cache, const Ten
     float* pml = part_ml.data_ptr<float>();
     const int seed = kDecodeSeedFirst ? 1 : 0;
     if (stats) {
-        hipLaunchKernelGGL((blasst_dec::decode_mfma_kernel<G, true>), grid, block, 0, 0,
+        hipLaunchKernelGGL((blasst_dec::decode_mfma_kernel<G, true, TILES, REFINE>), grid, block, 0, 0,
                            qp, kp, vp, bt, sl, po, pml, stats, Hkv, max_pages, qscale, a, seed);
     } else {
-        hipLaunchKernelGGL((blasst_dec::decode_mfma_kernel<G, false>), grid, block, 0, 0,
+        hipLaunchKernelGGL((blasst_dec::decode_mfma_kernel<G, false, TILES, REFINE>), grid, block, 0, 0,
                            qp, kp, vp, bt, sl, po, pml, stats, Hkv, max_pages, qscale, a, seed);
     }
     HIP_CHECK(hipGetLastError());
@@ -154,7 +154,17 @@ Tensor decode_hip(const Tensor& q, const Tensor& k_cache, const Tensor& v_cache,
     const float a = float(threshold_scale_factor);
 
     if (use_mfma(Hq, Hkv)) {
-        if (G == 16) launch_decode_mfma<16>(q, k_cache, v_cache, block_tables, seq_lens, out, part_o, part_ml, st, ns, qscale, a);
+        // For short dense contexts, a few high-weight tokens can dominate.
+        // Add the BF16 rounding residual of P with a second MFMA.
+        if (G == 16 && a == 0.f && Lmax <= 512)
+            launch_decode_mfma<16, 1, true>(q, k_cache, v_cache, block_tables, seq_lens, out,
+                                            part_o, part_ml, st, ns, qscale, a);
+        // Pair K tiles only when dense GQA has enough independent work to
+        // offset the extra registers. Target two KV groups per MI250 CU.
+        else if (G == 16 && a == 0.f && B * Hkv >= 2 * 104)
+            launch_decode_mfma<16, 2>(q, k_cache, v_cache, block_tables, seq_lens, out,
+                                      part_o, part_ml, st, ns, qscale, a);
+        else if (G == 16) launch_decode_mfma<16>(q, k_cache, v_cache, block_tables, seq_lens, out, part_o, part_ml, st, ns, qscale, a);
         else if (G == 8) launch_decode_mfma<8>(q, k_cache, v_cache, block_tables, seq_lens, out, part_o, part_ml, st, ns, qscale, a);
         else launch_decode_mfma<4>(q, k_cache, v_cache, block_tables, seq_lens, out, part_o, part_ml, st, ns, qscale, a);
         return out;

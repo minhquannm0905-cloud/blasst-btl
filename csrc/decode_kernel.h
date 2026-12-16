@@ -304,11 +304,17 @@ static __global__ __launch_bounds__(HD) void decode_combine_kernel(const float* 
     const int d = threadIdx.x;
     const float* ml = part_ml + row * ns * 2;
     float M = -INFINITY;
+#pragma unroll 8
     for (int k = 0; k < ns; ++k) M = fmaxf(M, ml[2 * k]);
     float lsum = 0.f, o = 0.f;
+#pragma unroll 8
     for (int k = 0; k < ns; ++k) {
         const float mk = ml[2 * k];
+#if defined(__HIP_CPU_RT__)
         const float w = (mk == -INFINITY) ? 0.f : exp2f(mk - M);
+#else
+        const float w = (mk == -INFINITY) ? 0.f : __builtin_amdgcn_exp2f(mk - M);
+#endif
         lsum = fmaf(w, ml[2 * k + 1], lsum);
         o = fmaf(w, part_o[(row * ns + k) * HD + d], o);
     }

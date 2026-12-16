@@ -1,0 +1,12 @@
+B1 mismatch: 0.0
+B1 old / new: 41.6875 41.5203 ms; reduction 0.40%
+B5 mismatch: 0.0
+B5 old / new: 5.3272 5.2706 ms; reduction 1.06%
+B4 mismatch: 0.0
+B4 old / new: 24.8674 25.0194 ms; reduction -0.61%
+B2 mismatch: 0.0
+B2 old / new: 38.6788 36.8057 ms; reduction 4.84%
+B3 mismatch: 0.0
+B3 old / new: 31.2335 28.8627 ms; reduction 7.59%
+B6 mismatch: 0.0
+B6 old / new: 4.4921 4.1829 ms; reduction 6.88%

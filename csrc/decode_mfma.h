@@ -99,7 +99,7 @@ BL_DEV float head_tile_max(const float (&s)[4]) {
 
 // G = 4, 8 or 16 query heads per KV head. The MFMA always has 16 head columns; with G < 16
 // the extra columns get Q = 0 and S = -inf (they vote "skip" and contribute nothing).
-template <int G, bool STATS>
+template <int G, bool STATS, int TILES = 1, bool REFINE = false>
 __global__ __launch_bounds__(NT) void decode_mfma_kernel(
     const uint16_t* __restrict__ q, const uint16_t* __restrict__ kc,
     const uint16_t* __restrict__ vc, const int* __restrict__ block_tables,
@@ -153,57 +153,72 @@ __global__ __launch_bounds__(NT) void decode_mfma_kernel(
         m_run = head_tile_max(s);
     }
 
-    for (int j = t_beg; j < t_end; ++j) {
-        const int tok0 = j * BC;
-        const int page = bt[tok0 / PAGE];
-        const int off0 = tok0 % PAGE;
-
-        float s[4];
-        mfma_scores(kc, qf, page, off0, Hkv, h, li, lg, tok0, L, qscale, head_ok, s);
-        const float mt = head_tile_max(s);
-        const float mn = fmaxf(m_run, mt);
-        const bool row_skip = (mt == -INFINITY) || (mt - mn < lnl2);
-        const bool skip = (lnl2 > -INFINITY) && __all(row_skip);
-        if (skip) {
-            if (STATS) ++n_skip;
-            continue;
+    // Read several independent K tiles before starting the dependent PV work.
+    // Each tile retains its own skip vote and its original online-softmax order.
+    for (int j = t_beg; j < t_end; j += TILES) {
+        float scores[TILES][4];
+        int pages[TILES];
+#pragma unroll
+        for (int i = 0; i < TILES; ++i) {
+            if (j + i >= t_end) break;
+            const int tok = (j + i) * BC;
+            pages[i] = bt[tok / PAGE];
+            mfma_scores(kc, qf, pages[i], tok % PAGE, Hkv, h, li, lg, tok, L,
+                        qscale, head_ok, scores[i]);
         }
+#pragma unroll
+        for (int i = 0; i < TILES; ++i) {
+            if (j + i >= t_end) break;
+            const int tok0 = (j + i) * BC;
+            const int page = pages[i], off0 = tok0 % PAGE;
+            const auto& s = scores[i];
+            const float mt = head_tile_max(s);
+            const float mn = fmaxf(m_run, mt);
+            const bool row_skip = (mt == -INFINITY) || (mt - mn < lnl2);
+            const bool skip = (lnl2 > -INFINITY) && __all(row_skip);
+            if (skip) {
+                if (STATS) ++n_skip;
+                continue;
+            }
 
-        // V rows (keys tok0 + 4*lg + jj), dims 8*li .. 8*li+7. Masked keys -> 0 by select.
-        uint4 vw[4];
+            // V rows (keys tok0 + 4*lg + jj), dims 8*li .. 8*li+7. Masked keys -> 0 by select.
+            uint4 vw[4];
 #pragma unroll
-        for (int jj = 0; jj < 4; ++jj) {
-            vw[jj] = make_uint4(0u, 0u, 0u, 0u);
-            if (tok0 + 4 * lg + jj < L)
-                vw[jj] = *reinterpret_cast<const uint4*>(
-                    vc + ((size_t(page) * PAGE + off0 + 4 * lg + jj) * Hkv + h) * HD + 8 * li);
-        }
+            for (int jj = 0; jj < 4; ++jj) {
+                vw[jj] = make_uint4(0u, 0u, 0u, 0u);
+                if (tok0 + 4 * lg + jj < L)
+                    vw[jj] = *reinterpret_cast<const uint4*>(
+                        vc + ((size_t(page) * PAGE + off0 + 4 * lg + jj) * Hkv + h) * HD + 8 * li);
+            }
 
-        // P for head li, keys 4*lg + r (already the A layout of the PV product)
-        float ps = 0.f;
-        bf16x4 pa;
+            // P for head li, keys 4*lg + r (already the A layout of the PV product)
+            float ps = 0.f;
+            bf16x4 pa, residual;
 #pragma unroll
-        for (int r = 0; r < 4; ++r) {
-            const float p = (s[r] == -INFINITY) ? 0.f : exp2f(s[r] - mn);
-            ps += p;
-            pa[r] = short(f2bf(p));
-        }
-        const float alpha = (mn == -INFINITY) ? 1.f : exp2f(m_run - mn);
-        l_lane = l_lane * alpha + ps;
-        m_run = mn;
+            for (int r = 0; r < 4; ++r) {
+                const float p = (s[r] == -INFINITY) ? 0.f : exp2f(s[r] - mn);
+                ps += p;
+                pa[r] = short(f2bf(p));
+                if constexpr (REFINE) residual[r] = short(f2bf(p - bf2f(uint16_t(pa[r]))));
+            }
+            const float alpha = (mn == -INFINITY) ? 1.f : exp2f(m_run - mn);
+            l_lane = l_lane * alpha + ps;
+            m_run = mn;
 
-        // rescale O rows (heads 4*lg + r) by their alpha, then O += P V
-        float al[4];
+            // rescale O rows (heads 4*lg + r) by their alpha, then O += P V
+            float al[4];
 #pragma unroll
-        for (int r = 0; r < 4; ++r) al[r] = __shfl(alpha, 4 * lg + r);
+            for (int r = 0; r < 4; ++r) al[r] = __shfl(alpha, 4 * lg + r);
 #pragma unroll
-        for (int n = 0; n < 8; ++n) {
+            for (int n = 0; n < 8; ++n) {
 #pragma unroll
-            for (int r = 0; r < 4; ++r) o[n][r] *= al[r];
-            bf16x4 vb;
+                for (int r = 0; r < 4; ++r) o[n][r] *= al[r];
+                bf16x4 vb;
 #pragma unroll
-            for (int jj = 0; jj < 4; ++jj) vb[jj] = bf16_at(vw[jj], n);
-            o[n] = mfma16(pa, vb, o[n]);
+                for (int jj = 0; jj < 4; ++jj) vb[jj] = bf16_at(vw[jj], n);
+                o[n] = mfma16(pa, vb, o[n]);
+                if constexpr (REFINE) o[n] = mfma16(residual, vb, o[n]);
+            }
         }
     }
 

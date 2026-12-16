@@ -98,7 +98,7 @@ constexpr int PBC = 64;   // keys per tile
 constexpr int PBR = 32;   // query rows per wave (= vote_rows)
 constexpr int CH = HD / 8;  // 16-byte chunks per row (16)
 
-template <int WPB, bool STATS>
+template <int WPB, bool STATS, bool DENSE_ALIGNED, bool DIRECT_V>
 __global__ __launch_bounds__(64 * WPB, (WPB <= 4) ? 2 : 1) void prefill_kernel(
     const uint16_t* __restrict__ q,   // [B, L, Hq, HD]
     const uint16_t* __restrict__ k,   // [B, L, Hkv, HD]
@@ -109,7 +109,7 @@ __global__ __launch_bounds__(64 * WPB, (WPB <= 4) ? 2 : 1) void prefill_kernel(
     // K tile: row-major, 16-byte chunk c of key t stored at chunk (c ^ (t & 7)) -> no bank
     // conflicts when 16 lanes read the same chunk of 16 different keys.
     __shared__ uint4 sK[PBC * CH];
-    __shared__ uint4 sV[PBC * CH];
+    __shared__ uint4 sV[DIRECT_V ? 1 : PBC * CH];
 
     constexpr int nthr = 64 * WPB;
     constexpr int wpb = WPB;
@@ -117,13 +117,17 @@ __global__ __launch_bounds__(64 * WPB, (WPB <= 4) ? 2 : 1) void prefill_kernel(
     const int li = lane & 15, lg = lane >> 4;
     const int G = Hq / Hkv;
     const int nrb = (L + PBR - 1) / PBR;
-    // Two grid layouts (both dispatch heavy = late row blocks first):
+    // Default grid layouts (both dispatch heavy = late row blocks first):
     //   rows_major = 1: grid (head groups, row blocks, B). All head groups of the heaviest
     //                   row block go first -> best load balance (used for dense runs).
     //   rows_major = 0: grid (row blocks, head groups, B). Neighbouring workgroups share the
     //                   same KV head -> better L2 reuse (used when tiles are skipped).
-    const int hgrp = rows_major ? int(blockIdx.x) : int(blockIdx.y);
-    const int rblk = nrb - 1 - (rows_major ? int(blockIdx.y) : int(blockIdx.x));
+    // For direct V, visit a strip of 64 row blocks per head group.
+    const int hgrp = DIRECT_V ? int(blockIdx.x) / 64
+                              : (rows_major ? int(blockIdx.x) : int(blockIdx.y));
+    const int rank = DIRECT_V ? int(blockIdx.y) * 64 + int(blockIdx.x) % 64
+                              : (rows_major ? int(blockIdx.y) : int(blockIdx.x));
+    const int rblk = nrb - 1 - rank;
     const int r0 = rblk * PBR;
     const int hq = hgrp * wpb + wave;
     const int hk = (hgrp * wpb) / G;
@@ -166,13 +170,13 @@ __global__ __launch_bounds__(64 * WPB, (WPB <= 4) ? 2 : 1) void prefill_kernel(
             const int t = c / CH, ch = c % CH;
             const int key = key0 + t;
             uint4 kw = make_uint4(0u, 0u, 0u, 0u), vw = kw;
-            if (key < L) {
+            if (DENSE_ALIGNED || key < L) {
                 const size_t off = ((size_t(b) * L + key) * Hkv + hk) * HD + ch * 8;
                 kw = *reinterpret_cast<const uint4*>(k + off);
-                vw = *reinterpret_cast<const uint4*>(v + off);
+                if constexpr (!DIRECT_V) vw = *reinterpret_cast<const uint4*>(v + off);
             }
             sK[t * CH + (ch ^ (t & 7))] = kw;
-            sV[t * CH + ch] = vw;
+            if constexpr (!DIRECT_V) sV[t * CH + ch] = vw;
         }
         __syncthreads();
 
@@ -202,7 +206,7 @@ __global__ __launch_bounds__(64 * WPB, (WPB <= 4) ? 2 : 1) void prefill_kernel(
         float mt[2], mn[2];
         bool rs_all = true;
 #if PREFILL_VARIANT >= 1
-        const bool interior = (key0 + PBC - 1 <= r0) && (r0 + PBR <= L);  // uniform per wave
+        const bool interior = (key0 + PBC - 1 <= r0) && (DENSE_ALIGNED || r0 + PBR <= L);
 #endif
 #pragma unroll
         for (int rb = 0; rb < 2; ++rb) {
@@ -248,7 +252,7 @@ __global__ __launch_bounds__(64 * WPB, (WPB <= 4) ? 2 : 1) void prefill_kernel(
             const bool row_skip = (m == -INFINITY) || (m - mn[rb] < lnl2);
             rs_all = rs_all && row_skip;
         }
-        const bool skip = (lnl2 > -INFINITY) && __all(rs_all);
+        const bool skip = !DENSE_ALIGNED && (lnl2 > -INFINITY) && __all(rs_all);
         if (STATS && lg == 0) {
 #pragma unroll
             for (int rb = 0; rb < 2; ++rb)
@@ -300,7 +304,16 @@ __global__ __launch_bounds__(64 * WPB, (WPB <= 4) ? 2 : 1) void prefill_kernel(
         for (int kb = 0; kb < 4; ++kb) {
             uint4 vw[4];
 #pragma unroll
-            for (int jj = 0; jj < 4; ++jj) vw[jj] = sV[(16 * kb + 4 * lg + jj) * CH + li];
+            for (int jj = 0; jj < 4; ++jj) {
+                const int t = 16 * kb + 4 * lg + jj;
+                if constexpr (DIRECT_V) {
+                    // Full tiles only. Skipped waves never fetch these values.
+                    const size_t off = ((size_t(b) * L + key0 + t) * Hkv + hk) * HD;
+                    vw[jj] = reinterpret_cast<const uint4*>(v + off)[li];
+                } else {
+                    vw[jj] = sV[t * CH + li];
+                }
+            }
 #pragma unroll
             for (int n = 0; n < 8; ++n) {
                 const bf16x4 vb = vfrag(vw, n);

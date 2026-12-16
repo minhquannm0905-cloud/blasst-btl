@@ -1,0 +1,60 @@
+[A1] PASS {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True}  sparsity 0.00% (ref 0.00%)  1.922 ms
+[A2] PASS {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True}  sparsity 68.64% (ref 68.64%)  1.414 ms
+[A3] PASS {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True}  sparsity 77.49% (ref 77.49%)  1.342 ms
+[A4] PASS {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True}  sparsity 86.07% (ref 86.07%)  1.263 ms
+[A5] PASS {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True}  sparsity 0.00% (ref 0.00%)  1.714 ms
+[A6] PASS {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True}  sparsity 60.09% (ref 60.09%)  1.458 ms
+[A7] PASS {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True}  sparsity 0.00% (ref 0.00%)  0.447 ms
+[A8] PASS {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True}  sparsity 51.99% (ref 51.99%)  0.386 ms
+[A9] PASS {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True}  sparsity 0.00% (ref 0.00%)  3.363 ms
+[A10] PASS {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True}  sparsity 82.72% (ref 82.72%)  2.191 ms
+[B1] PASS {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True}  sparsity 0.00% (ref 0.00%)  41.407 ms
+[B2] PASS {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True}  sparsity 29.55% (ref 29.55%)  38.388 ms
+[B3] PASS {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True}  sparsity 70.07% (ref 70.07%)  31.060 ms
+[B4] PASS {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True}  sparsity 89.38% (ref 89.38%)  26.752 ms
+[B5] PASS {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True}  sparsity 0.00% (ref 0.00%)  5.287 ms
+[B6] PASS {'allclose': True, 'sparsity': True, 'dense': True, 'acc_floor': True}  sparsity 55.06% (ref 55.06%)  4.454 ms
+================================================================================================================================
+Gen phase  BS=64  dH=128  q_heads=64  kv_heads=4  seqlen=16384   cfg={'Bc': 16, 'group_heads': True, 'num_splits': 12, 'seed_first_tile': True}
+--------------------------------------------------------------------------------------------------------------------------------
+ case       a  sparsity%  ref_sp%   time/ms  BW(TB/s) vs_PyTorch  anchor     score  vs_own_a0  mismatch err/E_ref  result
+   A1       0      0.00%    0.00%     1.922     1.116     27.892     25x     5.00+      1.000    0.000%         -    PASS
+   A2       1     68.64%   68.64%     1.414     1.517     37.927     30x     5.00+      1.359    0.000%     2.06x    PASS
+   A3       2     77.49%   77.49%     1.342     1.599     40.042     30x     5.00+      1.432    0.000%     1.81x    PASS
+   A4       5     86.07%   86.07%     1.263     1.699     42.474     30x     5.00+      1.522    0.000%     1.58x    PASS
+================================================================================================================================
+Gen phase  BS=16  dH=128  q_heads=64  kv_heads=4  seqlen=65536   cfg={'Bc': 16, 'group_heads': True, 'num_splits': 12, 'seed_first_tile': True}
+--------------------------------------------------------------------------------------------------------------------------------
+ case       a  sparsity%  ref_sp%   time/ms  BW(TB/s) vs_PyTorch  anchor     score  vs_own_a0  mismatch err/E_ref  result
+   A5       0      0.00%    0.00%     1.714     1.253     35.677     25x     5.00+      1.000    0.000%         -    PASS
+   A6       2     60.09%   60.09%     1.458     1.473     41.926     25x     5.00+      1.176    0.000%     2.02x    PASS
+================================================================================================================================
+Gen phase  BS=4  dH=128  q_heads=64  kv_heads=4  seqlen=65536   cfg={'Bc': 16, 'group_heads': True, 'num_splits': 52, 'seed_first_tile': True}
+--------------------------------------------------------------------------------------------------------------------------------
+ case       a  sparsity%  ref_sp%   time/ms  BW(TB/s) vs_PyTorch  anchor     score  vs_own_a0  mismatch err/E_ref  result
+   A7       0      0.00%    0.00%     0.447     1.200     34.189     25x     5.00+      1.000    0.000%         -    PASS
+   A8       2     51.99%   51.99%     0.386     1.392     39.790     25x     5.00+      1.160    0.000%     2.31x    PASS
+================================================================================================================================
+Gen phase  BS=32  dH=128  q_heads=32  kv_heads=8  seqlen=32768   cfg={'Bc': 16, 'group_heads': True, 'num_splits': 12, 'seed_first_tile': True}
+--------------------------------------------------------------------------------------------------------------------------------
+ case       a  sparsity%  ref_sp%   time/ms  BW(TB/s) vs_PyTorch  anchor     score  vs_own_a0  mismatch err/E_ref  result
+   A9       0      0.00%    0.00%     3.363     1.276     41.717     25x     5.00+      1.000    0.000%         -    PASS
+  A10       2     82.72%   82.72%     2.191     1.958     64.388     25x     5.00+      1.535    0.000%     1.65x    PASS
+================================================================================================================================
+Prefill phase  BS=1  dH=128  q_heads=64  kv_heads=4  seqlen=16384   cfg={'Br': 32, 'Bc': 64, 'vote_rows': 32}
+--------------------------------------------------------------------------------------------------------------------------------
+ case       a  sparsity%  ref_sp%   time/ms   TFLOP/s vs_PyTorch  anchor     score  vs_own_a0  mismatch err/E_ref  result
+   B1       0      0.00%    0.00%    41.407   106.221     21.307     20x     5.00+      1.000    0.000%         -    PASS
+   B2       1     29.55%   29.55%    38.388   114.577     22.999     20x     5.00+      1.079    0.000%     2.94x    PASS
+   B3      10     70.07%   70.07%    31.060   141.606     28.425     20x     5.00+      1.333    0.000%     1.70x    PASS
+   B4     100     89.38%   89.38%    26.752   164.409     32.979     20x     5.00+      1.548    0.000%     1.42x    PASS
+================================================================================================================================
+Prefill phase  BS=1  dH=128  q_heads=32  kv_heads=8  seqlen=8192   cfg={'Br': 32, 'Bc': 64, 'vote_rows': 32}
+--------------------------------------------------------------------------------------------------------------------------------
+ case       a  sparsity%  ref_sp%   time/ms   TFLOP/s vs_PyTorch  anchor     score  vs_own_a0  mismatch err/E_ref  result
+   B5       0      0.00%    0.00%     5.287   103.987     21.461     20x     5.00+      1.000    0.000%         -    PASS
+   B6      10     55.06%   55.06%     4.454   123.452     25.472     20x     5.00+      1.187    0.000%     1.97x    PASS
+
+Correct: 16/16
+Performance score (before class ranking): 5.000 / 10
+  16/16 cases reach their anchor ('+'): each adds 5 * (n - rank + 1) / n / 16 more after ranking (grade_class.py), up to 10.000
